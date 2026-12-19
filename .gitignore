@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local environment / secrets
+.env
+.streamlit/secrets.toml
+
+# Personal portfolio data and generated exports
+data/*.csv
+data/*.json
+data/users/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
