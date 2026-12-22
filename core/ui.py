@@ -61,6 +61,17 @@ def apply_theme() -> None:
         background:rgba(255,255,255,0.02); padding:1.2rem 1.4rem;
       }
       [data-testid="stSidebar"] h2 { letter-spacing:-0.03em; }
+      @media (max-width: 640px) {
+        .block-container { padding-left:0.6rem; padding-right:0.6rem; padding-top:0.8rem; }
+        .sg-title { font-size:1.7rem; }
+        .sg-sub { font-size:0.85rem; }
+        .sg-card { padding:0.65rem 0.75rem; }
+        .sg-card .value { font-size:1.05rem; white-space:normal; }
+        .sg-banner { font-size:0.72rem; padding:0.5rem 0.6rem; }
+        .sg-tape .tick { margin:0 0.6rem; font-size:0.75rem; }
+        .sg-divider { margin:1rem 0 0.8rem; }
+        [data-testid="stMetricValue"] { font-size:1.3rem; }
+      }
     </style>
     """, unsafe_allow_html=True)
 

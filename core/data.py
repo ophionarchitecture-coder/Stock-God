@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+import requests
 import yfinance as yf
 import streamlit as st
 
@@ -343,6 +344,42 @@ def get_fx_usdngn() -> float | None:
     except Exception:
         pass
     return None
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def get_fx_rates() -> dict:
+    """Real FX rates as naira per 1 unit of each currency (Yahoo, 10-min cache)."""
+    def last(symbol: str) -> float | None:
+        try:
+            h = yf.Ticker(symbol).history(period="5d")
+            return float(h["Close"].iloc[-1]) if not h.empty else None
+        except Exception:
+            return None
+
+    usdngn = last("NGN=X")
+    gbpusd = last("GBPUSD=X")
+    eurusd = last("EURUSD=X")
+    rates = {"USD": usdngn}
+    if usdngn and gbpusd:
+        rates["GBP"] = usdngn * gbpusd
+    if usdngn and eurusd:
+        rates["EUR"] = usdngn * eurusd
+    return {k: v for k, v in rates.items() if v}
+
+
+@st.cache_data(ttl=86_400, show_spinner=False)
+def get_inflation(country: str = "NG", years: int = 12) -> pd.DataFrame:
+    """Official annual CPI inflation (%) from the World Bank API (no key)."""
+    try:
+        end = datetime.now().year
+        url = (f"https://api.worldbank.org/v2/country/{country}/indicator/"
+               f"FP.CPI.TOTL.ZG?format=json&per_page=60&date={end - years}:{end}")
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
+        rows = [(int(x["date"]), float(x["value"]))
+                for x in (r.json()[1] or []) if x.get("value") is not None]
+        return pd.DataFrame(sorted(rows), columns=["Year", "Inflation"]).set_index("Year")
+    except Exception:
+        return pd.DataFrame(columns=["Inflation"])
 
 
 @st.cache_data(ttl=1800, show_spinner=False)

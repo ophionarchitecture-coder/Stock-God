@@ -7,6 +7,7 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 
+from core import ai
 from core import data as d
 from core import platforms as plats
 from core import signals as sg
@@ -109,6 +110,21 @@ if fund["pe_ratio"]:
     why.append(f"- **Valuation:** trailing P/E is **{pe_text}** — compare it with peers before deciding.")
 st.markdown("\n".join(why))
 st.caption("The God Score is a technical composite; it is not a recommendation. These readings explain what the numbers say, not what will happen next.")
+
+with st.expander("Ask AI to explain this in simple words"):
+    st.caption(f"AI provider: {ai.provider()}")
+    if st.button("Explain with AI", key="ai_explain"):
+        context = (
+            f"Stock {ticker} ({fund['name']}), price {sym_cur}{price:,.2f}, "
+            f"God Score {res['latest_score']:.1f} ({res['latest_label']}), "
+            f"5y price CAGR {cagr_hist:+.1f}%, volatility {vol_hist:.1f}%, "
+            f"worst drawdown {dd_hist:.1f}%, dividend yield "
+            f"{(div_yield or 0):.2f}%, annual dividend {(annual_div or 0):,.2f}. "
+            "Explain in 4 short sentences: what this means, the main risk, and who it suits."
+        )
+        st.markdown(ai.explain(context))
+    st.caption("The free endpoint sends only these numbers to a third-party AI service. "
+               "A free Gemini or Groq key in secrets gives faster, higher-quality answers.")
 
 # ---------------------------------------------------------------- dividends
 ui.divider()
