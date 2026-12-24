@@ -7,6 +7,8 @@ Every value returned here is parsed from a real response — nothing is generate
 
 from __future__ import annotations
 
+import functools
+
 import json
 import re
 from datetime import datetime
@@ -15,7 +17,6 @@ from io import StringIO
 import numpy as np
 import pandas as pd
 import requests
-import streamlit as st
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Africa/Lagos")
@@ -71,7 +72,7 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
     return out.dropna(subset=["Close"])
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def history(symbol: str, range_: str = "5Y") -> pd.DataFrame:
     """Real daily OHLCV. Verified ranges: 1Y (~249 bars), 5Y (~1,238 bars)."""
     sym = normalize(symbol)
@@ -95,7 +96,7 @@ def history(symbol: str, range_: str = "5Y") -> pd.DataFrame:
     return pd.DataFrame()
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def chart(symbol: str) -> pd.Series:
     """Full adjusted-close history (since listing) as a real timestamped series."""
     sym = normalize(symbol)
@@ -121,7 +122,7 @@ def _unescape(raw: str) -> str:
         return raw
 
 
-@st.cache_data(ttl=86_400, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def info(symbol: str) -> dict:
     """Company profile from the public quote page: who it is and how it makes money."""
     sym = normalize(symbol)
@@ -169,7 +170,7 @@ def info(symbol: str) -> dict:
     return out
 
 
-@st.cache_data(ttl=86_400, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def dividends(symbol: str) -> dict:
     """Real NGX dividend history, yield, frequency and payout ratio (no API key)."""
     sym = normalize(symbol)
@@ -212,7 +213,7 @@ def dividends(symbol: str) -> dict:
     return out
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def quotes(tickers: tuple[str, ...]) -> pd.DataFrame:
     """Latest real session snapshot for each NGX symbol."""
     rows = []
@@ -261,7 +262,7 @@ def _scale(value) -> float:
         return np.nan
 
 
-@st.cache_data(ttl=86_400, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def universe() -> pd.DataFrame:
     """Every NGX-listed equity: symbol, company name, market cap, price, change, revenue."""
     try:
@@ -285,7 +286,7 @@ def universe() -> pd.DataFrame:
     return pd.DataFrame(columns=["Symbol", "Name", "MarketCap", "Price", "ChangePct", "Revenue"])
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def news(symbol: str) -> list[dict]:
     """Latest NGX company headlines from the public feed."""
     sym = normalize(symbol)

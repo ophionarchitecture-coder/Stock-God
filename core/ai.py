@@ -8,9 +8,11 @@ switch on automatically; without a key the app uses its built-in explanations.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import requests
-import streamlit as st
+
+SECRETS_PATH = Path(__file__).resolve().parents[1] / ".streamlit" / "secrets.toml"
 
 GEMINI_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -19,13 +21,17 @@ POLLINATIONS_URL = "https://text.pollinations.ai/openai"
 
 
 def _secret(name: str) -> str | None:
+    if os.environ.get(name):
+        return os.environ[name]
     try:
-        value = st.secrets.get(name)
-        if value:
-            return str(value)
+        import tomllib
+        if SECRETS_PATH.exists():
+            value = tomllib.loads(SECRETS_PATH.read_text(encoding="utf-8")).get(name)
+            if value:
+                return str(value)
     except Exception:
         pass
-    return os.environ.get(name)
+    return None
 
 
 def available() -> bool:

@@ -6,6 +6,8 @@ All returned timestamps are timezone-aware in the selected exchange's timezone.
 
 from __future__ import annotations
 
+import functools
+
 import warnings
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
@@ -14,7 +16,6 @@ import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
-import streamlit as st
 
 from . import ngx
 
@@ -85,7 +86,8 @@ def market_key_from_value(value) -> str:
 
 
 def get_market() -> str:
-    return market_key_from_value(st.session_state.get("market", "US"))
+    """Default market when a caller does not pass one explicitly."""
+    return "US"
 
 
 def market_cfg(market: str | None = None) -> dict:
@@ -171,7 +173,7 @@ def get_history(ticker: str, period: str = "1y", interval: str = "1d",
     return _history_us(ticker, period, interval)
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def get_quotes(tickers: tuple[str, ...], market: str | None = None) -> pd.DataFrame:
     """Latest quote snapshot for the selected market."""
     market = market or get_market()
@@ -206,7 +208,7 @@ def get_quotes(tickers: tuple[str, ...], market: str | None = None) -> pd.DataFr
     return pd.DataFrame(rows)
 
 
-@st.cache_data(ttl=86_400, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def get_info(ticker: str, market: str | None = None) -> dict:
     """Company fundamentals for the selected market."""
     market = market or get_market()
@@ -230,7 +232,7 @@ def get_info(ticker: str, market: str | None = None) -> dict:
     return out
 
 
-@st.cache_data(ttl=86_400, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def get_fundamentals(ticker: str, market: str | None = None) -> dict:
     """Who the company is, how it makes money, and its real dividend record."""
     market = market or get_market()
@@ -252,7 +254,7 @@ def get_fundamentals(ticker: str, market: str | None = None) -> dict:
     return _fundamentals_us(ticker)
 
 
-@st.cache_data(ttl=86_400, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def _fundamentals_us(ticker: str) -> dict:
     symbol = (ticker or "").strip().upper()
     out = {
@@ -334,7 +336,7 @@ def _num(value):
         return np.nan
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def get_fx_usdngn() -> float | None:
     """Real USD/NGN rate (naira per dollar) from Yahoo's NGN=X pair."""
     try:
@@ -346,7 +348,7 @@ def get_fx_usdngn() -> float | None:
     return None
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def get_fx_rates() -> dict:
     """Real FX rates as naira per 1 unit of each currency (Yahoo, 10-min cache)."""
     def last(symbol: str) -> float | None:
@@ -367,7 +369,7 @@ def get_fx_rates() -> dict:
     return {k: v for k, v in rates.items() if v}
 
 
-@st.cache_data(ttl=86_400, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def get_inflation(country: str = "NG", years: int = 12) -> pd.DataFrame:
     """Official annual CPI inflation (%) from the World Bank API (no key)."""
     try:
@@ -382,7 +384,7 @@ def get_inflation(country: str = "NG", years: int = 12) -> pd.DataFrame:
         return pd.DataFrame(columns=["Inflation"])
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@functools.lru_cache(maxsize=256)
 def get_news(ticker: str, market: str | None = None) -> list[dict]:
     """Latest headlines for the selected market."""
     market = market or get_market()
