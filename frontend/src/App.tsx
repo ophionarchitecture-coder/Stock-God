@@ -435,6 +435,24 @@ function CurrencyView() {
   );
 }
 
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: string }>;
+};
+
+function InstallButton({ promptEvent, onInstall, className }: {
+  promptEvent: InstallPromptEvent | null;
+  onInstall: () => void;
+  className: string;
+}) {
+  if (!promptEvent) return null;
+  return (
+    <button type="button" onClick={onInstall} className={className}>
+      ⬇ Install App
+    </button>
+  );
+}
+
 export default function App() {
   const [authed, setAuthed] = useState(hasToken());
   const [route, setRoute] = useState<Route>("Command Center");
@@ -446,6 +464,33 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    if (window.matchMedia("(display-mode: standalone)").matches) return;
+    const onPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPromptEvent);
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  async function installApp() {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    try {
+      await installPrompt.userChoice;
+    } catch {
+      // user dismissed the prompt; keep the button available next visit
+    }
+    setInstallPrompt(null);
+  }
 
   useEffect(() => {
     const unauthorized = () => setAuthed(false);
@@ -495,6 +540,8 @@ export default function App() {
           ))}
         </nav>
         <div className="mt-3 space-y-2 border-t border-hairline pt-3">
+          <InstallButton promptEvent={installPrompt} onInstall={installApp}
+            className="min-h-[36px] w-full rounded border border-hairline px-2 py-1.5 text-xs hover:border-slate" />
           <select value={market} onChange={(e) => setMarket(e.target.value as Market)}
             className="w-full rounded border border-hairline bg-canvas px-2 py-1.5 text-xs">
             <option value="US">🇺🇸 US / Global (Yahoo Finance)</option>
@@ -571,6 +618,8 @@ export default function App() {
                 <option value="US">🇺🇸 US / Global (Yahoo Finance)</option>
                 <option value="NGX">🇳🇬 Nigeria (NGX / Lagos)</option>
               </select>
+              <InstallButton promptEvent={installPrompt} onInstall={installApp}
+                className="min-h-[44px] w-full rounded border border-hairline text-xs hover:border-slate" />
               <div className="flex gap-2">
                 <button onClick={() => { setShowPassword(true); setMoreOpen(false); }}
                   className="min-h-[44px] flex-1 rounded border border-hairline text-xs">

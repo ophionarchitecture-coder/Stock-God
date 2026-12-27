@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import time
 from pathlib import Path
 
@@ -17,12 +18,34 @@ import pandas as pd
 import numpy as np
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from core import auth, data as d, ngx, signals as sg, backtest as bt, platforms as plats, ai
+from core import auth, data as d, ngx, signals as sg, backtest as bt, platforms as plats, ai, store
 
 ROOT = Path(__file__).resolve().parents[1]
-SECRET = auth._load_secret() if hasattr(auth, "_load_secret") else "stock-god-local-secret"
+
+
+def _load_secret() -> str:
+    """Auth signing secret: env first (AUTH_SECRET), then local secrets.toml, else dev default."""
+    for name in ("AUTH_SECRET", "STOCK_GOD_SECRET"):
+        if os.environ.get(name):
+            return os.environ[name]
+    try:
+        import tomllib
+
+        path = ROOT / ".streamlit" / "secrets.toml"
+        if path.exists():
+            cfg = tomllib.loads(path.read_text(encoding="utf-8"))
+            value = cfg.get("AUTH_SECRET") or (cfg.get("auth", {}) or {}).get("cookie_secret")
+            if value:
+                return str(value)
+    except Exception:
+        pass
+    return "stock-god-local-secret"  # local dev only; set AUTH_SECRET in production
+
+
+SECRET = _load_secret()
 TOKEN_TTL = 7 * 24 * 3600
 
 app = FastAPI(title="Stock God API", version="1.0")
@@ -76,6 +99,17 @@ def _records(df: pd.DataFrame) -> list[dict]:
     return df.astype(object).where(pd.notna(df), None).to_dict(orient="records")
 
 
+def _load_users() -> dict:
+    return store.load_users() if store.enabled() else auth._load()
+
+
+def _save_users(users: dict) -> None:
+    if store.enabled():
+        store.save_users(users)
+    else:
+        auth._save(users)
+
+
 class Credentials(BaseModel):
     username: str
     password: str
@@ -101,6 +135,8 @@ POSITION_COLS = ["Ticker", "Market", "Shares", "Avg Cost", "Date"]
 
 
 def _positions(user: str) -> pd.DataFrame:
+    if store.enabled():
+        return pd.DataFrame(store.load_positions(user), columns=POSITION_COLS)
     path = user_dir(user) / "portfolio.csv"
     if not path.exists() or path.stat().st_size == 0:
         return pd.DataFrame(columns=POSITION_COLS)
@@ -111,11 +147,18 @@ def _positions(user: str) -> pd.DataFrame:
     return df[POSITION_COLS]
 
 
+def _persist_positions(user: str, df: pd.DataFrame) -> None:
+    if store.enabled():
+        store.replace_positions(user, _records(df))
+    else:
+        df.to_csv(user_dir(user) / "portfolio.csv", index=False)
+
+
 # ---------------------------------------------------------------- auth
 @app.post("/api/auth/signup")
 def signup(creds: Credentials):
     name = creds.username.strip().lower()
-    users = auth._load()
+    users = _load_users()
     if not auth.valid_username(name):
         raise HTTPException(400, "Username must be 3-24 characters (letters, numbers, _ or -)")
     if name in users:
@@ -449,3 +492,49 @@ def compare(a: str, b: str, ma: str = "US", mb: str = "NGX", period: str = "2y")
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+# ---------------------------------------------------------------- static frontend (single-service hosting)
+FRONTEND_DIST = ROOT / "frontend" / "dist"
+
+# Paths owned by the API/docs routes or by the PWA shell (manifest, service
+# worker, icons). The catch-all SPA route must never answer with index.html
+# for these; only real files may be served for them.
+_NON_APP_ROOTS = {"api", "docs", "redoc", "sw.js", "manifest.json"}
+
+
+def _is_non_app_path(full_path: str) -> bool:
+    top = full_path.split("/", 1)[0]
+    if top in _NON_APP_ROOTS or full_path == "openapi.json":
+        return True
+    return full_path.startswith("icon") and full_path.endswith((".png", ".svg"))
+
+
+def _dist_file(full_path: str):
+    """Resolve a path against the built frontend dist; None if outside dist or missing."""
+    dist = FRONTEND_DIST.resolve()
+    candidate = (dist / full_path).resolve()
+    if not candidate.is_relative_to(dist):
+        return None
+    return candidate if candidate.is_file() else None
+
+
+@app.get("/{full_path:path}")
+def spa(full_path: str):
+    """Serve the built React app: real files first (assets, manifest, sw.js), else index.html."""
+    if _is_non_app_path(full_path):
+        # API/docs paths and PWA shell files: serve only real files, never index.html.
+        if full_path:
+            candidate = _dist_file(full_path)
+            if candidate is not None:
+                headers = {"Cache-Control": "no-cache"} if candidate.name in ("sw.js", "manifest.json") else None
+                return FileResponse(candidate, headers=headers)
+        raise HTTPException(404, "Not found")
+    if full_path:
+        candidate = _dist_file(full_path)
+        if candidate is not None:
+            return FileResponse(candidate)
+    index = FRONTEND_DIST / "index.html"
+    if index.exists():
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+    raise HTTPException(404, "Frontend not built yet — run: cd frontend && npm run build")
