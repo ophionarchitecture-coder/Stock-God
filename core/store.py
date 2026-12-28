@@ -15,7 +15,7 @@ from sqlalchemy import Column, Float, Integer, MetaData, String, Table, delete, 
 from sqlalchemy.types import JSON
 
 ROOT = Path(__file__).resolve().parents[1]
-_engine = None
+_engine_instance = None
 
 meta = MetaData()
 USERS = Table(
@@ -65,8 +65,8 @@ def enabled() -> bool:
 
 
 def _engine():
-    global _engine
-    if _engine is None:
+    global _engine_instance
+    if _engine_instance is None:
         from sqlalchemy import create_engine
 
         url = database_url()
@@ -74,9 +74,11 @@ def _engine():
             url = "postgresql+psycopg://" + url[len("postgres://"):]
         elif url.startswith("postgresql://"):
             url = "postgresql+psycopg://" + url[len("postgresql://"):]
-        _engine = create_engine(url, pool_pre_ping=True)
-        meta.create_all(_engine)
-    return _engine
+        _engine_instance = create_engine(
+            url, pool_pre_ping=True, pool_size=3, max_overflow=2,
+        )
+        meta.create_all(_engine_instance)
+    return _engine_instance
 
 
 # ---------------------------------------------------------------- users

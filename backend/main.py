@@ -7,6 +7,7 @@ backtester, accounts) in FastAPI. No mock data: every endpoint calls core.
 from __future__ import annotations
 
 import base64
+from contextlib import asynccontextmanager
 import hashlib
 import hmac
 import json
@@ -42,13 +43,21 @@ def _load_secret() -> str:
                 return str(value)
     except Exception:
         pass
+    if os.environ.get("RENDER"):
+        raise RuntimeError("AUTH_SECRET must be set in the Render environment")
     return "stock-god-local-secret"  # local dev only; set AUTH_SECRET in production
 
 
 SECRET = _load_secret()
 TOKEN_TTL = 7 * 24 * 3600
 
-app = FastAPI(title="Stock God API", version="1.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _bootstrap_user()
+    yield
+
+
+app = FastAPI(title="Stock God API", version="1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
@@ -110,6 +119,22 @@ def _save_users(users: dict) -> None:
         auth._save(users)
 
 
+def _bootstrap_user() -> None:
+    """Seed the first account from env on a fresh database (no signup UI in the app)."""
+    name = os.environ.get("BOOTSTRAP_USER", "").strip().lower()
+    password = os.environ.get("BOOTSTRAP_PASSWORD", "")
+    if not (name and password and auth.valid_username(name) and len(password) >= 6):
+        return
+    try:
+        users = _load_users()
+        if not users:
+            salt = os.urandom(16).hex()
+            users[name] = {"salt": salt, "hash": auth._hash(password, salt)}
+            _save_users(users)
+    except Exception as exc:
+        print(f"[bootstrap] could not seed initial user: {exc}")
+
+
 class Credentials(BaseModel):
     username: str
     password: str
@@ -165,17 +190,16 @@ def signup(creds: Credentials):
         raise HTTPException(409, "Username already taken")
     if len(creds.password) < 6:
         raise HTTPException(400, "Password must be at least 6 characters")
-    import os
     salt = os.urandom(16).hex()
     users[name] = {"salt": salt, "hash": auth._hash(creds.password, salt)}
-    auth._save(users)
+    _save_users(users)
     return {"token": issue_token(name), "user": name}
 
 
 @app.post("/api/auth/login")
 def login(creds: Credentials):
     name = creds.username.strip().lower()
-    record = auth._load().get(name)
+    record = _load_users().get(name)
     if not record or auth._hash(creds.password, record["salt"]) != record["hash"]:
         raise HTTPException(401, "Wrong username or password")
     return {"token": issue_token(name), "user": name}
@@ -183,10 +207,17 @@ def login(creds: Credentials):
 
 @app.post("/api/auth/change-password")
 def change_password(body: dict, user: str = Depends(current_user)):
-    ok, message = auth.change_password(user, body.get("old", ""), body.get("new", ""))
-    if not ok:
-        raise HTTPException(400, message)
-    return {"message": message}
+    users = _load_users()
+    record = users.get(user)
+    old, new = body.get("old", ""), body.get("new", "")
+    if not record or auth._hash(old, record["salt"]) != record["hash"]:
+        raise HTTPException(400, "Current password is wrong.")
+    if len(new) < 6:
+        raise HTTPException(400, "New password must be at least 6 characters")
+    salt = os.urandom(16).hex()
+    users[user] = {"salt": salt, "hash": auth._hash(new, salt)}
+    _save_users(users)
+    return {"message": "Password changed. Remembered devices were signed out."}
 
 
 @app.get("/api/auth/me")
@@ -363,7 +394,12 @@ def search(q: str, market: str = "US"):
 
 
 # ---------------------------------------------------------------- per-user data
+_STORE_KINDS = {"watchlist.json": "watchlist", "alerts.json": "alerts"}
+
+
 def _read_json(username: str, filename: str, default):
+    if store.enabled():
+        return store.get_json(username, _STORE_KINDS[filename], default)
     path = user_dir(username) / filename
     if not path.exists():
         return default
@@ -374,6 +410,9 @@ def _read_json(username: str, filename: str, default):
 
 
 def _write_json(username: str, filename: str, payload) -> None:
+    if store.enabled():
+        store.set_json(username, _STORE_KINDS[filename], payload)
+        return
     (user_dir(username) / filename).write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
@@ -442,7 +481,7 @@ def add_position(position: Position, user: str = Depends(current_user)):
         "Date": position.date,
     }])
     df = pd.concat([df, row], ignore_index=True) if not df.empty else row
-    df.to_csv(user_dir(user) / "portfolio.csv", index=False)
+    _persist_positions(user, df)
     return _records(df)
 
 
@@ -451,7 +490,7 @@ def delete_position(index: int, user: str = Depends(current_user)):
     df = _positions(user)
     if 0 <= index < len(df):
         df = df.drop(index=index).reset_index(drop=True)
-        df.to_csv(user_dir(user) / "portfolio.csv", index=False)
+        _persist_positions(user, df)
     return _records(df)
 
 
